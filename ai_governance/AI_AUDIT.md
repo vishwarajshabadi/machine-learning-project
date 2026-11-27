@@ -24,6 +24,7 @@ paires = corr.where(mask).stack().sort_values(ascending=False)
 ```
 
 **Actual result:**
+
 - `net_sales` vs `total_revenue`: correlation = 1.00 (exact duplicate)
 - 13 pairs above 0.9 (e.g. `operating_expenses` vs `net_sales` = 0.993, `ebitda` vs `ebit` = 0.974, `total_assets` vs `total_liabilities` = 0.967)
 
@@ -50,6 +51,7 @@ The reported baseline would have been trained on a feature set inconsistent with
 
 **Fix:**
 The three cells (missing values, correlation, column removal) were moved before the split, and the entire notebook was re-executed from scratch. Verification after the fix:
+
 - `X_train` shape: (63070, **17**), `X_test` shape: (15593, **17**)
 - Company overlap between train and test: 0
 - Baseline ROC-AUC (validation): 0.703
@@ -65,6 +67,7 @@ In an answer about a row where X4 equals 0, the AI referred to X4 as `total_rece
 
 **How it was detected:**
 By cross-checking against the renaming dictionary defined in the notebook, which maps:
+
 - `X4` → `ebitda`
 - `X7` → `total_receivables`
 
