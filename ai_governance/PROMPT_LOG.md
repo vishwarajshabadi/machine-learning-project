@@ -51,3 +51,25 @@ This log records the high-stakes methodological specifications, leakage boundari
   - Early-warning classification metrics at the `-0.50` threshold (`y_true <= -0.50` vs. `y_pred <= -0.50`, ranking score `-y_pred`): `PR-AUC`, `Recall`, `Precision`, and `F1`.
   - Benchmark all trained models against the naive persistence baseline (`y_hat(t+1) = Financial Distress(t)`).
 - **Rationale & Validation Check:** Because distressed transitions are rare (`2.42%` in validation, `3.69%` overall shifted), global `MAE`/`RMSE` alone can mask poor distress detection. Pairing continuous error with `-0.50` threshold metrics makes the recall/precision trade-off explicit.
+
+---
+
+## Spec 5: Causal Temporal Feature Engineerin
+
+- **Scope:** Within-company lag, delta, and rolling features in `notebooks/ProjectML.ipynb`.
+- **Specification:**
+  - Select the top `5` numerical predictors most correlated with `target_next` exclusively on `train_df` (`['x81', 'x10', 'x25', 'x48', 'x2']`).
+  - Sort by `["Company", "Time"]` and compute strictly causal features up to `t`: `has_lag1`, `obs_count`, `fd_lag1`, `fd_delta1`, `fd_roll3_mean`, `fd_roll3_std`, and `delta1` for the top `5` predictors, resetting deltas to `0.0` when `Time - Time(prev) != 1`.
+  - Keep `test_w3` (`Time >= 12`) untouched during feature selection and validation.
+- **Rationale & Validation Check:** Prevents future values or validation correlations from leaking into feature construction. Verified `11` new temporal features (`87` total inputs), improving Ridge (`alpha=100`) validation `PR-AUC` from `0.4008` to `0.4480`.
+
+---
+
+## Spec 6: Non-Linear Models, Imbalance Weighting & Threshold Calibration
+
+- **Scope:** Model comparison, overfitting diagnostics, and validation threshold sweep in `notebooks/ProjectML.ipynb`.
+- **Specification:**
+  - Compare `Ridge (+temporal)`, `RandomForestRegressor`, `HistGradientBoostingRegressor` (unweighted vs. `5x` sample weight on `target_next <= -0.50`), `VotingRegressor`, and `MLPRegressor` (outside-course neural baseline) on `val_w3` (`10 <= Time <= 11`).
+  - Report both Train (`Time <= 9`) and Validation (`10 <= Time <= 11`) metrics to diagnose overfitting.
+  - Sweep early-warning thresholds (`-0.50` to `0.05`) on validation predictions only.
+- **Rationale & Validation Check:** Regression models trained on imbalanced data (`3.99%` distressed in train) under-predict `-0.50` crossings. Weighting distressed rows `5x` in `HistGBR` raises validation recall from `0.1667` to `0.6667` (`F1 = 0.4444`), and sweeping the `Ridge (+temporal)` threshold to `0.05` reaches `Recall = 0.6667` (`F1 = 0.4571`) without touching the test set.
