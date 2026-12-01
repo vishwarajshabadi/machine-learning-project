@@ -104,39 +104,3 @@ Linear model predictions on unseen periods can explode by orders of magnitude wh
 
 **Fix:**  
 Added a training-fitted `QuantileClipper(lower=0.01, upper=0.99)` transformer ahead of `RobustScaler()` in `notebooks/ProjectML.ipynb` while keeping the unclipped baseline documented for comparison. With 1%–99% training-fitted clipping, Ridge validation RMSE drops from `55.8910` to `1.4010` at `alpha=10.0` (`MAE = 1.0051`, `PR-AUC = 0.4037`, `Recall = 0.0833`, `Precision = 1.0000`, `F1 = 0.1538`) and `1.3536` at `alpha=100.0` (`MAE = 0.9424`, `PR-AUC = 0.4008`, `Recall = 0.0833`, `Precision = 1.0000`, `F1 = 0.1538`).
-
----
-
-## Flaw 6: Selecting lag features using full-panel correlations and centered rolling windows
-
-**Phase:** Week 3, temporal feature engineering
-
-**What the initial draft produced:**  
-Computing `df_panel[num_cols].corrwith(df_panel["target_next"])` across all 3,250 rows to pick top lag predictors, and using `rolling(3, center=True).mean()` for smoothing `Financial Distress`.
-
-**How it was detected:**  
-Reviewing the temporal feature block showed two issues: (1) computing target correlations on the full panel uses validation (`Time 10–11`) and test (`Time 12–13`) outcomes to choose features, and (2) `center=True` peeks at `t+1` when computing the rolling mean at `t`.
-
-**Impact if not caught:**  
-`t+1` target leakage would enter directly into `fd_roll3_mean`, inflating validation metrics and invalidating out-of-time forecasting.
-
-**Fix:**  
-Restricted `corrwith(train_df["target_next"])` strictly to `train_df` (`['x81', 'x10', 'x25', 'x48', 'x2']`), replaced centered windows with causal `rolling(3, min_periods=1)` inside `groupby("Company")`, and gated `lag1`/`delta1` on `(Time - prev_Time) == 1`.
-
----
-
-## Flaw 7: Tuning alert thresholds on test data and leaving MLPRegressor unclipped
-
-**Phase:** Week 3, model evaluation and threshold calibration
-
-**What the initial draft produced:**  
-Evaluating the `-0.50` threshold sweep on `test_df` (`Time >= 12`) and feeding raw unclipped `RobustScaler` features into `MLPRegressor`.
-
-**How it was detected:**  
-Checking split boundaries caught `test_df` being used for threshold selection, and inspecting `MLPRegressor` inputs showed that the same `x31` / `x12` validation spikes from Week 2 would saturate neural activations without `QuantileClipper`.
-
-**Impact if not caught:**  
-Threshold selection on `test_df` leaks test labels into the decision rule, and unclipped extreme ratios destabilize neural network predictions.
-
-**Fix:**  
-Locked `test_w3` out of all Week 3 cells, ran the threshold sweep strictly on `val_w3` (`Time 10–11`), and routed `MLPRegressor` through `make_linear_prep` (`QuantileClipper(0.01, 0.99)` + `RobustScaler` + `OneHotEncoder`).
