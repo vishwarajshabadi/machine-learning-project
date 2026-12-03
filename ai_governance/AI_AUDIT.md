@@ -104,3 +104,8 @@ Linear model predictions on unseen periods can explode by orders of magnitude wh
 
 **Fix:**  
 Added a training-fitted `QuantileClipper(lower=0.01, upper=0.99)` transformer ahead of `RobustScaler()` in `notebooks/ProjectML.ipynb` while keeping the unclipped baseline documented for comparison. With 1%–99% training-fitted clipping, Ridge validation RMSE drops from `55.8910` to `1.4010` at `alpha=10.0` (`MAE = 1.0051`, `PR-AUC = 0.4037`, `Recall = 0.0833`, `Precision = 1.0000`, `F1 = 0.1538`) and `1.3536` at `alpha=100.0` (`MAE = 0.9424`, `PR-AUC = 0.4008`, `Recall = 0.0833`, `Precision = 1.0000`, `F1 = 0.1538`).
+
+## Week 3 Audit (2026-12-03)
+- **Scope:** Reconciled Week 2 pipeline into `notebooks/ProjectML.ipynb`, added leakage-free temporal features (`x81`, `distress_lag1`, `distress_diff1`, `distress_roll2_mean`, and top-5 train-correlated lag/diff features), and evaluated Ridge, RandomForest, HistGBR, and VotingRegressor on the time-based validation split.
+- **Verification:** Executed `notebooks/ProjectML.ipynb` end-to-end via `jupyter nbconvert --execute`; verified all 18 cells pass and figures (`week3_model_comparison.png`, `week3_threshold_calibration.png`) are generated.
+- **Human Oversight:** All model choices, sample weighting, threshold calibration (`0.00` vs `-0.50`), and held-out test metrics were reviewed against Week 1 & Week 2 deliverables.
