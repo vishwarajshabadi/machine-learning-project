@@ -16,3 +16,7 @@ Team: Dan Cohen-Scali, Vishwaraj Shabadi
 
 - Every pipeline change in `notebooks/ProjectML.ipynb` is cross-checked by both team members before updating deliverables.
 - All reported counts and validation metrics are verified directly from full notebook execution against `data/financial_distress.csv`.
+
+## Week 3 — Temporal Features, Model Comparison & Calibration
+- **Dan Cohen-Scali:** Updated Week 2 clean panel (`financial_distress_clean_panel.csv`), preprocessing pipeline, baseline benchmarks, and led Week 3 model comparison (Ridge, RandomForest, HistGradientBoosting, VotingRegressor) and alert threshold calibration.
+- **Vishwaraj Shabadi:** Flattened Week 2 into root structure, implemented Week 3 temporal feature engineering (14 lag/diff/rolling features), evaluated on held-out test set, generated `rendus/Week3.docx`, and updated AI governance logs.
