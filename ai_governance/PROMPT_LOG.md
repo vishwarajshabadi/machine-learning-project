@@ -44,11 +44,11 @@ It treated nominal code `x80` as continuous, fitted the scaler before splitting,
 **Constrained prompt:**
 > "Build a scikit-learn `Pipeline` + `ColumnTransformer` fitted exclusively on `X_train` (never on `X_val` or `X_test`):  
 > 1. Encode `x80` (37 nominal integer codes) with `OneHotEncoder(handle_unknown='ignore', sparse_output=False)`.  
-> 2. For the 82 numerical inputs (`x1..x83` excluding `x80, x81`, plus `Financial Distress(t)`), cap extreme heavy-tail outliers using training-fitted 1st–99th percentiles (`low`, `high` via `FunctionTransformer` / `ClipOutliers`) BEFORE `StandardScaler()` inside the pipeline. Fallback: if validation RMSE exceeds naive persistence (`y_hat(t+1) = y_t`), inspect extreme residuals and outlier companies.  
+> 2. For the 82 numerical inputs (`81` numerical predictors `x1..x83` excluding `x80, x81`, plus current-period `Financial Distress(t)` — yielding `83` total Week 2 inputs with `x80`, i.e., `X_train: (2228, 83)`), cap extreme heavy-tail outliers using training-fitted 1st–99th percentiles (`low`, `high` via `FunctionTransformer` / `ClipOutliers`) BEFORE `StandardScaler()` inside the pipeline. Fallback: if validation RMSE exceeds naive persistence (`y_hat(t+1) = y_t`), inspect extreme residuals and outlier companies.  
 > 3. Implement `evaluate(y_true, y_pred)` reporting BOTH continuous metrics (`MAE`, `RMSE`, `MAE distressed`) AND imbalanced early-warning metrics at `<= -0.50` (`PR-AUC` using `-y_pred`, `Precision`, `Recall`, `F1`), benchmarking Persistence against Ridge across `alpha in [0.1, 1, 10, 100, 1000]`."
 
 **What we verified:**
-- Training-fitted 1%–99% clipping + `StandardScaler()` stabilized Ridge across the grid (`alpha = 100` selected by validation MAE): `MAE = 0.956`, `RMSE = 1.395`, `MAE distressed = 0.886`, `PR-AUC = 0.413`, `F1 = 0.385` (5/12 distressed caught), beating Persistence on overall `MAE` (`1.139`, or `0.886` excluding extreme Company 282 with score `128.4`) and `RMSE` (`5.875`).
+- Training-fitted 1%–99% clipping + `StandardScaler()` stabilized Ridge across the grid (`alpha = 0.1` selected by lowest validation MAE `0.9557`, narrowly ahead of `alpha = 100` at `0.9560`): `MAE = 0.956`, `RMSE = 1.395`, `MAE distressed = 0.886`, `PR-AUC = 0.413`, `F1 = 0.385` (5/12 distressed caught), beating Persistence on overall `MAE` (`1.139`, or `0.886` excluding extreme Company 282 with score `128.4`) and `RMSE` (`5.875`).
 
 ---
 

@@ -54,7 +54,7 @@ This document logs 9 substantive methodological and coding flaws caught in AI-as
 - **What the AI draft produced:** Scaling heavy-tail financial ratios without bounding extreme values caused unclipped linear Ridge validation predictions to explode on extreme out-of-range ratios (e.g., `Company 172, Time 10` — validation `target_period 11` — where `x31` reaches `167,000,000` vs. a training 99th percentile of `~180,610`).
 - **How it was detected:** Residual and scaled-magnitude inspection showed unbounded scaling magnifying single extreme validation ratios by orders of magnitude, inflating linear RMSE far above naive persistence (`RMSE = 5.875`).
 - **Impact if not caught:** Linear predictions on unseen periods explode whenever a single ratio exhibits a heavy-tail spike.
-- **Verified fix:** Placed training-fitted 1st–99th percentile clipping (`FunctionTransformer` in Cell 13; `ClipOutliers` class in Cell 17) ahead of `StandardScaler()` inside the `Pipeline`. On validation, clipped Ridge (`alpha = 100`) achieves `MAE = 0.956`, `RMSE = 1.395`, `MAE distressed = 0.886`, `PR-AUC = 0.413`, and `F1 = 0.385`.
+- **Verified fix:** Placed training-fitted 1st–99th percentile clipping (`FunctionTransformer` in Cell 13; `ClipOutliers` class in Cell 17) ahead of `StandardScaler()` inside the `Pipeline`. On validation, clipped Ridge (`alpha = 0.1`, selected by lowest validation MAE `0.9557`) achieves `MAE = 0.956`, `RMSE = 1.395`, `MAE distressed = 0.886`, `PR-AUC = 0.413`, and `F1 = 0.385`.
 
 ---
 
