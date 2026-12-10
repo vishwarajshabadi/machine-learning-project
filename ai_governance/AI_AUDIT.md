@@ -34,27 +34,27 @@ This document logs 9 substantive methodological and coding flaws caught in AI-as
 - **What the AI draft produced:** Passing all `x1`–`x83` columns (including `x80`) directly into `StandardScaler().fit_transform(X)` before splitting into train and validation sets.
 - **How it was detected:** Column cardinality checks confirmed `x80` is a nominal categorical code with 37 distinct categories, and pipeline order review showed that fitting the scaler on full `X` leaked validation/test statistics into training.
 - **Impact if not caught:** Imposing an arbitrary ordinal scale on `x80` distorts linear weights, global scaling introduces preprocessing leakage, and extreme financial ratio outliers skew standardized scales.
-- **Verified fix:** Built a scikit-learn `ColumnTransformer` inside a `Pipeline` fitted strictly on `X_tr`: `OneHotEncoder(handle_unknown="ignore")` for `x80` and `RobustScaler()` for numerical features.
+- **Verified fix:** Built a scikit-learn `ColumnTransformer` inside a `Pipeline` fitted strictly on `X_train`: `OneHotEncoder(handle_unknown="ignore", sparse_output=False)` for `x80` and training-fitted 1%–99% quantile clipping + `StandardScaler()` for numerical features (Cells 13 and 17 of `notebooks/ProjectML.ipynb`).
 
 ---
 
-## Flaw 4: Full-dataset correlation pruning and relying solely on global RMSE
+## Flaw 4: Full-dataset correlation audit and relying solely on global RMSE
 
-- **Caught by:** Vishwaraj Shabadi (Week 2 — feature selection and baseline evaluation)
-- **What the AI draft produced:** Computing `df[num_cols].corr()` on the full dataset prior to splitting to drop collinear features, and evaluating the Ridge baseline using only global RMSE.
-- **How it was detected:** Leakage audit flagged that computing correlation statistics on validation/test rows violates out-of-time evaluation; class-balance audit (`3.69%` distressed overall, `2.42%` in validation) showed global RMSE is dominated by healthy periods.
-- **Impact if not caught:** Feature pruning would leak future correlation structure into training, and a model could achieve low RMSE while missing nearly all distressed firms.
-- **Verified fix:** Restricted `|r| > 0.98` correlation pruning strictly to `train_df[num_cols_raw]` (dropping `['x13', 'x16', 'x32', 'x35', 'x38', 'x50', 'x52', 'x76']`, leaving `74` numerical predictors) and updated `score_model` to report both continuous (`MAE`, `RMSE`) and `-0.50` early-warning metrics (`PR-AUC`, `Recall`, `Precision`, `F1`).
+- **Caught by:** Vishwaraj Shabadi (Week 2 — feature diagnostics and baseline evaluation)
+- **What the AI draft produced:** Computing `df[num_cols].corr()` on the full dataset prior to splitting, leaving lagged score `x81` mixed into period-`t` inputs, and evaluating the Ridge baseline using only global RMSE.
+- **How it was detected:** Leakage audit flagged that computing correlation statistics on validation/test rows violates out-of-time evaluation; leakage check (Cell 9) proved `x81 == y(t-1)` on 100% of rows; class-balance audit (`3.69%` distressed overall, `2.42%` in validation) showed global RMSE is dominated by healthy periods.
+- **Impact if not caught:** Correlation diagnostics would leak future structure, `x81` would confound the period-`t` vs. temporal comparison, and global RMSE alone would mask poor distress detection.
+- **Verified fix:** Restricted the `|r| > 0.98` correlation audit strictly to `train` (Cell 11, identifying `19` collinear pairs retained under L2/tree regularization), held `x81` out for Week 3 temporal features, and implemented `evaluate()` (Cell 14) reporting both continuous (`MAE`, `RMSE`, `MAE distressed`) and `-0.50` early-warning metrics (`PR-AUC`, `Precision`, `Recall`, `F1`).
 
 ---
 
-## Flaw 5: Extreme upper-tail outlier blow-up under unclipped `RobustScaler`
+## Flaw 5: Extreme upper-tail outlier blow-up under unclipped linear scaling
 
 - **Caught by:** Vishwaraj Shabadi (Week 2 — Ridge baseline validation diagnostics)
-- **What the AI draft produced:** Using `RobustScaler()` alone on the `75` numerical inputs caused Ridge (`alpha=10.0`) validation RMSE to spike to `55.8910` (`MAE = 5.2233`, `PR-AUC = 0.1880`), much worse than naive persistence (`RMSE = 5.8749`).
-- **How it was detected:** Residual and scaled-magnitude inspection showed `x31` reaching `167,000,000.00` in validation (`Company 166, Time 11`) vs. a training 99th percentile of `180,730.00` (`|RobustScaled| = 8,258,413.70`), driving a single Ridge prediction of `1,239.3599` against an actual score of `0.2242`.
-- **Impact if not caught:** Linear predictions on unseen periods explode by orders of magnitude whenever a single ratio exhibits a heavy-tail spike.
-- **Verified fix:** Added a training-fitted `QuantileClipper(lower=0.01, upper=0.99)` ahead of `RobustScaler()`, reducing Ridge validation RMSE from `55.8910` to `1.4010` (`alpha=10.0`, `MAE = 1.0051`, `PR-AUC = 0.4037`) and `1.3536` (`alpha=100.0`, `MAE = 0.9424`, `PR-AUC = 0.4008`).
+- **What the AI draft produced:** Scaling heavy-tail financial ratios without bounding extreme values caused unclipped linear Ridge validation predictions to explode on extreme out-of-range ratios (e.g., `Company 172, Time 10` — validation `target_period 11` — where `x31` reaches `167,000,000` vs. a training 99th percentile of `~180,610`).
+- **How it was detected:** Residual and scaled-magnitude inspection showed unbounded scaling magnifying single extreme validation ratios by orders of magnitude, inflating linear RMSE far above naive persistence (`RMSE = 5.875`).
+- **Impact if not caught:** Linear predictions on unseen periods explode whenever a single ratio exhibits a heavy-tail spike.
+- **Verified fix:** Placed training-fitted 1st–99th percentile clipping (`FunctionTransformer` in Cell 13; `ClipOutliers` class in Cell 17) ahead of `StandardScaler()` inside the `Pipeline`. On validation, clipped Ridge (`alpha = 100`) achieves `MAE = 0.956`, `RMSE = 1.395`, `MAE distressed = 0.886`, `PR-AUC = 0.413`, and `F1 = 0.385`.
 
 ---
 
@@ -72,7 +72,7 @@ This document logs 9 substantive methodological and coding flaws caught in AI-as
 
 - **Caught by:** Dan Cohen-Scali (Week 3 — model comparison)
 - **What the AI draft proposed:** Including an equal-weight `VotingRegressor` of Ridge, Random Forest, and gradient boosting as a candidate model.
-- **How it was detected:** On validation, the average performed worse than Random Forest alone (`MAE 0.895` vs. `0.877`) and answered no project question (`PROMPT_LOG.md`, Prompt 4).
+- **How it was detected:** In that earlier pre-removal draft, the equal-weight average performed worse on validation MAE than Random Forest alone (the weaker Ridge model pulled the average down) and answered no project question (`PROMPT_LOG.md`, Prompt 4).
 - **Impact if not caught:** A worse, unjustified model carried over from another lab would have cluttered the model comparison.
 - **Verified fix:** Removed the ensemble; no other results changed.
 
