@@ -10,12 +10,15 @@ One-step-ahead forecasting (`t -> t+1`) of corporate `Financial Distress` on `da
 ## Repository Structure
 
 - `data/financial_distress.csv`: Raw panel dataset (`3,672` rows, `86` columns, `422` companies, `Time` 1–14).
-- `notebooks/ProjectML.ipynb`: End-to-end Week 2 pipeline (data audit, within-company `t -> t+1` alignment, chronological splits, train-only correlation pruning, persistence and Ridge baselines).
+- `data/financial_distress_clean_panel.csv`: Cleaned `(t -> t+1)` panel dataset (`3,250` transitions).
+- `notebooks/ProjectML.ipynb`: End-to-end unified pipeline (data audit, within-company `t -> t+1` alignment, chronological splits, baselines, temporal features, Random Forest, XGBoost, GRU, walk-forward backtest, and alert-threshold calibration).
 - `rendus/Week1.docx`: Week 1 deliverable (problem definition, dataset selection, work plan).
 - `rendus/Week2.docx`: Week 2 deliverable (data preparation, splits, baseline evaluation).
-- `CONTRIBUTIONS.md`: Module ownership and task breakdown.
-- `ai_governance/PROMPT_LOG.md`: Methodological design and specification log.
-- `ai_governance/AI_AUDIT.md`: Methodological audit of pipeline checks and fixes.
+- `rendus/Week3.docx`: Week 3 deliverable (modeling, walk-forward backtest, threshold calibration).
+- `report/figures/`: Generated figures from the notebook.
+- `ai_governance/CONTRIBUTIONS.md`: Module ownership and task breakdown.
+- `ai_governance/PROMPT_LOG.md`: High-stakes constrained LLM prompts (Weeks 1–3).
+- `ai_governance/AI_AUDIT.md`: Methodological audit of pipeline flaws and verified fixes (Weeks 1–3).
 
 ## Running the Notebook
 
