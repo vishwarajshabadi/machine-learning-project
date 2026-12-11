@@ -1,0 +1,288 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{microtype}
+\usepackage{fancyhdr}
+
+\definecolor{navy}{RGB}{24,52,92}
+\definecolor{slate}{RGB}{82,81,78}
+\definecolor{accent}{RGB}{42,120,214}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=navy,
+    citecolor=navy,
+    urlcolor=accent,
+    pdftitle={Corporate Financial Distress Forecasting},
+    pdfauthor={Dan Cohen-Scali, Vishwaraj Shabadi}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\textcolor{slate}{Corporate Financial Distress Forecasting}}
+\rhead{\small\textcolor{slate}{ESILV ML-2026 Project Report}}
+\cfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\captionsetup{font=small, labelfont=bf}
+\setlist[itemize]{noitemsep, topsep=3pt}
+
+\title{\vspace{-1.0cm}\textbf{\Large\textcolor{navy}{Corporate Financial Distress Forecasting}}\\[0.35em]
+\large One-Step-Ahead Panel Forecasting ($t \to t+1$) and Leak-Free Early-Warning Evaluation}
+\author{\textbf{Dan Cohen-Scali} \quad\textbullet\quad \textbf{Vishwaraj Shabadi}\\[0.2em]
+\small ESILV Engineering Program (A4) --- Machine Learning Project (ML-2026)}
+\date{December 11, 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+\noindent Corporate financial distress typically develops over multiple reporting periods rather than appearing overnight. Using an unbalanced panel of 422 companies tracked across up to 14 consecutive periods (3,672 observations; 83 anonymized predictors), we formulate a strictly causal one-step-ahead forecasting task ($t \to t+1$) paired with an early-warning alert system at the dataset's $-0.50$ distress cut-off. We enforce strict chronological train/validation/test splits, within-company target shifting, training-only preprocessing (1\%--99\% quantile clipping, scaling, and one-hot encoding of industry code \texttt{x80}), and leak-free walk-forward tuning verified by future-perturbation tests. Across linear baselines (Persistence, Ridge), tree ensembles (Random Forest, unweighted and $3\times$-weighted XGBoost), and a deep-learning sequence model outside the course scope (a PyTorch Gated Recurrent Unit, GRU), two central findings emerge: (1) current-period financial health $y_t$ carries $\approx 98.5\%$ of the predictive signal, leaving Random Forest with causal temporal features statistically tied with Persistence on hold-out test MAE ($0.766$--$0.767$ vs.\ $0.739$; paired bootstrap 95\% CI for $\text{RF}-\text{Persistence}$: $[-0.018, +0.067]$) while lowering extreme-error RMSE ($1.527$--$1.538$ vs.\ $1.588$); and (2) calibrating the alert threshold on a leak-free walk-forward backtest ($-0.20$/$-0.30$ instead of $-0.50$) is the decisive lever for early warning, raising test F1 from $0.000$ to $0.333$--$0.381$ despite severe class imbalance (19 distressed events in test). Macro-drift ablation and company-disjoint checks further explain why tree models remain stable under out-of-range macroeconomic shifts and generalize to unseen firms.
+\end{abstract}
+
+\section{Business Scope and Research Questions}
+In credit risk management and financial engineering, lenders and portfolio managers monitor borrowers across successive reporting cycles to adjust credit limits, pricing, and restructuring interventions before default occurs. Static cross-sectional classification treats distress as an isolated snapshot and ignores whether a firm's financial ratios are stable or deteriorating. A time-indexed panel formulation mirrors operational credit surveillance: given a company's indicators available up to period $t$, forecast its next-period financial health score $y_{t+1}$ and decide whether to trigger an early-warning alert.
+
+This project investigates three concrete questions:
+\begin{enumerate}[noitemsep, topsep=3pt]
+    \item \textbf{Temporal signal:} Do strictly causal temporal features (lagged score, period-over-period deltas, and rolling statistics) improve next-period forecasting over period-$t$ indicators alone?
+    \item \textbf{Model complexity:} Do non-linear tree ensembles (Random Forest, XGBoost) and a recurrent neural network (PyTorch GRU) outperform simple linear/persistence baselines out-of-time?
+    \item \textbf{Early-warning calibration:} Under rare distress events ($\approx 3.7\%$), what is the precision--recall trade-off when translating continuous score forecasts into actionable alerts?
+\end{enumerate}
+
+\section{Dataset Description and Exploratory Data Analysis}
+We use the public Kaggle dataset \texttt{shebrahimi/financial-distress} (\texttt{data/financial\_distress.csv}), an unbalanced panel of \textbf{422 companies} observed over \textbf{Time} $= 1, \dots, 14$, totaling \textbf{3,672 rows} and \textbf{86 columns}: \texttt{Company}, \texttt{Time}, the continuous target \texttt{Financial Distress}, and 83 anonymized predictors \texttt{x1}--\texttt{x83}. By dataset definition, a score $\le -0.50$ denotes financial distress.
+
+\paragraph{Data Quality and Structural Audit.}
+All checks were verified directly in \texttt{notebooks/ProjectML.ipynb} (Cells 0--9):
+\begin{itemize}
+    \item \textbf{Completeness and continuity:} 0 missing values, 0 duplicate rows, 0 duplicate \texttt{(Company, Time)} pairs, and 0 time gaps within any company sequence (mean $8.7$ periods/company, median $9$, range $1$--$14$).
+    \item \textbf{Class imbalance and absorbing distress:} Exactly 136 rows (3.70\%) across 136 distinct companies are distressed. Crucially, \textbf{136 out of 136 distressed rows are the company's final observed period}---once a company enters distress, it exits the panel.
+    \item \textbf{Feature types and leakage checks:} \texttt{x80} takes 37 integer codes and is constant within every company, confirming it is a nominal industry/sector identifier rather than a continuous scale. Comparing all predictors against $y_{t-1}$, $y_t$, and $y_{t+1}$ revealed that \texttt{x81} is 100\% identical to $y_{t-1}$ (valid historical lag, held out of the Week~2 period-$t$ baseline and introduced in Week~3), while \texttt{x82} and \texttt{x83} increment by exactly $+1$ every period (tenure/age counters). No predictor leaks $y_{t+1}$.
+    \item \textbf{Extreme outliers and collinearity:} Both the target (maximum $128.4$ for Company~282 vs.\ median $0.584$) and several anonymized ratios exhibit extreme heavy tails (e.g., \texttt{x31} reaches $1.67 \times 10^8$ on Company~172 at $t=10$ vs.\ a training 99th percentile of $\approx 1.81 \times 10^5$). A training-only Pearson correlation audit identified 19 pairs with $|r| > 0.98$ (including \texttt{x23}/\texttt{x50}, \texttt{x75}/\texttt{x76}, and \texttt{x68}/\texttt{x76}); all predictors were retained because Ridge L2 regularization and tree ensembles handle multicollinearity without arbitrary variable drops.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\linewidth]{figures/week2_target.png}
+    \caption{Distribution of the \texttt{Financial Distress} score (clipped to $[-3, 6]$ for readability, left) and count of distressed observations across periods $1$--$14$ (right). Distress is rare (3.70\%) and occurs across all periods.}
+    \label{fig:target}
+\end{figure}
+
+\section{Problem Formalization and Leak-Free Methodology}
+
+\subsection{Within-Company Panel Alignment and Chronological Splits}
+Sorting by \texttt{[Company, Time]}, we construct $y_{\text{next}}$ via within-company shifting (\texttt{groupby("Company").shift(-1)}) and discard the 422 terminal company rows that lack a next period (16 of which are single-period distressed firms). This yields \textbf{3,250 consecutive $(t \to t+1)$ transitions} with \textbf{120 distressed outcomes (3.69\%)}, verified 3,250/3,250 for exact within-company alignment. Because distress is always terminal, \textbf{0 transitions are already in distress at period $t$}, meaning naive persistence ($\hat{y}_{t+1} = y_t$) can never trigger an alert at the raw $-0.50$ threshold.
+
+To prevent temporal and macroeconomic leakage, we partition strictly on \texttt{target\_period} $= t+1$:
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Split} & \textbf{Target Period ($t+1$)} & \textbf{Transitions} & \textbf{Distressed ($\le -0.50$)} & \textbf{Distress Rate} \\
+\midrule
+Train      & $2$--$10$  & 2,228 & 89 & 3.99\% \\
+Validation & $11$--$12$ & 496   & 12 & 2.42\% \\
+Test (held out, once) & $13$--$14$ & 526   & 19 & 3.61\% \\
+\bottomrule
+\end{tabular}
+\caption{Strict chronological panel split. Random splitting and company-only \texttt{GroupKFold} are rejected because shared macroeconomic predictors (\texttt{x68}, \texttt{x75}, \texttt{x76}) would leak future regimes into earlier periods.}
+\label{tab:splits}
+\end{table}
+
+\subsection{Leak-Free Preprocessing and Causal Temporal Features}
+Every transformation is encapsulated inside a scikit-learn \texttt{Pipeline} + \texttt{ColumnTransformer} fitted exclusively on training rows:
+\begin{itemize}
+    \item \textbf{Numerical predictors:} Training-fitted 1st--99th percentile clipping (\texttt{ClipOutliers}) to prevent heavy-tail ratio spikes from exploding linear weights, followed by \texttt{StandardScaler} for Ridge and GRU (unscaled for tree models).
+    \item \textbf{Categorical predictor:} \texttt{OneHotEncoder(handle\_unknown="ignore", sparse\_output=False)} on \texttt{x80}.
+    \item \textbf{Causal temporal features (+84 columns, $83 \to 167$ inputs):} We add \texttt{x81} ($y_{t-1}$), \texttt{score\_change} ($y_t - y_{t-1}$), \texttt{score\_mean3} (rolling 3-period mean), \texttt{score\_worst} (expanding minimum up to $t$), \texttt{first\_period} (no-history flag), and period-over-period deltas (\texttt{diff().fillna(0)}) for all 79 numerical financial measures (excluding \texttt{x80}, \texttt{x81}, and counters \texttt{x82}, \texttt{x83}). No target-based feature selection is performed. A future-truncation check (recomputing features on \texttt{Time <= 7} only) confirmed exact invariance (\texttt{True}, 0 NaNs).
+\end{itemize}
+
+\subsection{Models, Deep Learning Justification, and Evaluation Protocol}
+We evaluate a progressive model ladder under deterministic seeds (\texttt{random\_state=42}, \texttt{torch.manual\_seed(42)}):
+\begin{enumerate}[noitemsep, topsep=3pt]
+    \item \textbf{Week 2 Baselines (period $t$ only, 83 inputs):} Persistence ($\hat{y}_{t+1} = y_t$) and Ridge regression ($\alpha \in \{0.1, 1, 10, 100, 1000\}$; validation selected $\alpha = 0.1$ at MAE $0.9557$, narrowly ahead of $\alpha = 100$ at $0.9560$).
+    \item \textbf{Tree Ensembles (+temporal, 167 inputs):} Random Forest (\texttt{n\_estimators=200}, grid over \texttt{max\_depth} $\in \{5, 10, \text{None}\}$ and \texttt{min\_samples\_leaf} $\in \{5, 20\}$), unweighted XGBoost (\texttt{learning\_rate=0.05}, \texttt{subsample=0.8}, \texttt{colsample\_bytree=0.8}, grid over \texttt{max\_depth} $\in \{2, 3, 5\}$ and \texttt{n\_estimators} $\in \{100, 300\}$)~\cite{chen2016xgboost}, and $3\times$ distress-weighted XGBoost (\texttt{sample\_weight=3.0} when $y_{t+1} \le -0.50$).
+    \item \textbf{Deep Learning outside course scope (PyTorch GRU):} Rather than hand-crafted deltas, a single-layer Gated Recurrent Unit (\texttt{hidden=32}, linear readout) processes the 3-period sequence $[t-2, t-1, t]$ of standardized Week~2 inputs augmented with an observation-presence mask. Trained with Adam (\texttt{lr=1e-3}, \texttt{weight\_decay=1e-4}) and \texttt{HuberLoss} for outlier robustness, epochs are selected on the last period of the learning window (38 epochs on Train). We chose GRU over LSTM following Cho et al.~\cite{cho2014gru} and Chung et al.~\cite{chung2014gru}, who show that GRUs match LSTM sequence-modeling accuracy with fewer parameters---critical on short 3-step corporate histories.
+\end{enumerate}
+\noindent\textit{Rejected ensemble:} An earlier equal-weight \texttt{VotingRegressor} (Ridge + RF + boosting) degraded validation MAE relative to Random Forest alone because the weaker linear component pulled predictions down; it was removed (\texttt{AI\_AUDIT.md}, Flaw~7).
+
+\paragraph{Strict Pre-Registered Protocol.}
+All tuning uses expanding-window time folds ($p \in \{7, 8, 9, 10\}$ on Train; $[c-2, c-1]$ inside the backtest). Continuous forecasting is judged primarily by \textbf{MAE} (plus RMSE and distressed-only MAE), while early warning is judged by \textbf{PR-AUC} (ranking quality on $-\hat{y}_{t+1}$) and thresholded \textbf{Precision, Recall, and F1}. Because Validation contains only 12 distress events, alert thresholds are calibrated on a leak-free \textbf{walk-forward backtest} over target periods $c = 6, \dots, 12$ (1,715 pairs, 63 distress events) where every model is re-tuned and re-trained strictly on target periods $< c$.
+
+\section{Experimental Results}
+
+\subsection{Validation Set Comparison (Periods 11--12)}
+Table~\ref{tab:val} and Figure~\ref{fig:val} summarize validation performance across all seven candidates. Adding causal temporal features improves Ridge validation MAE from $0.956$ to $0.925$ and enables \textbf{Random Forest (+temporal)} to achieve the lowest overall MAE ($0.866$; $0.861$ excluding extreme Company~282) and lowest RMSE ($1.342$), earning selection as the primary forecasting model. Notably, Persistence's global MAE ($1.139$) is distorted by Company~282's score of $128.4$; without that single pair, Persistence reaches $0.886$ and retains the highest validation PR-AUC ($0.594$), though its F1 at $-0.50$ is $0.000$. At the raw $-0.50$ cut-off, GRU catches the most distressed firms (8/12, $\text{F1}=0.432$).
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Model} & \textbf{MAE $\downarrow$} & \textbf{MAE (no ext.)} & \textbf{RMSE $\downarrow$} & \textbf{MAE dist.} & \textbf{PR-AUC $\uparrow$} & \textbf{F1 ($-0.50$)} & \textbf{Caught / Alerts} \\
+\midrule
+Random Forest (+temporal)       & \textbf{0.866} & \textbf{0.861} & 1.342 & 0.922 & 0.307 & 0.333 & 4 / 12 \\
+XGBoost (+temporal)             & 0.905 & 0.898 & 1.349 & 1.242 & 0.267 & 0.133 & 1 / 3  \\
+XGBoost (+temporal, $3\times$ w.) & 0.908 & 0.901 & 1.381 & \textbf{0.868} & 0.239 & 0.138 & 2 / 17 \\
+Ridge (+temporal, $\alpha=1000$)& 0.925 & 0.920 & \textbf{1.334} & 1.340 & 0.269 & 0.000 & 0 / 0  \\
+GRU (3-period sequence)         & 0.936 & 0.935 & 1.374 & 0.872 & 0.337 & \textbf{0.432} & 8 / 25 \\
+Ridge, period $t$ only (base.)  & 0.956 & 0.952 & 1.395 & 0.886 & 0.413 & 0.385 & 5 / 14 \\
+Persistence (base.)             & 1.139 & 0.886 & 5.875 & 0.935 & \textbf{0.594} & 0.000 & 0 / 0  \\
+\bottomrule
+\end{tabular}}
+\caption{Validation set results (periods $11$--$12$, 496 transitions, 12 distressed). ``MAE (no ext.)'' excludes Company~282 ($y_t = 128.4$).}
+\label{tab:val}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\linewidth]{figures/week3_model_comparison.png}
+    \caption{Validation MAE without the extreme pair (left) and PR-AUC (right) comparing Week~2 baselines (orange) against Week~3 temporal and sequence models (blue).}
+    \label{fig:val}
+\end{figure}
+
+\subsection{Walk-Forward Backtest and Alert Threshold Calibration (Periods 6--12)}
+Sweeping thresholds from $-1.0$ to $+1.0$ in $0.1$ steps on the 1,715 walk-forward predictions (63 distress events) reveals that \textbf{threshold calibration matters far more than model complexity} (Table~\ref{tab:bt}, Figure~\ref{fig:thresh}). Raising Persistence's alert threshold from $-0.50$ to $-0.20$ lifts its F1 from $0.000$ to \textbf{0.449} (33/63 caught, precision $0.393$, recall $0.524$, PR-AUC $0.418$). XGBoost (+temporal, threshold $-0.10$, F1 $0.436$) and Random Forest (+temporal, threshold $-0.30$, F1 $0.435$) follow closely, whereas GRU ($0.358$) and Ridge ($0.312$--$0.315$) lag behind.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Model} & \textbf{PR-AUC} & \textbf{F1 @ $-0.50$} & \textbf{Best Thresh.} & \textbf{Alerts} & \textbf{Caught / 63} & \textbf{Prec. / Rec.} & \textbf{Best F1} \\
+\midrule
+Persistence (baseline)          & \textbf{0.418} & 0.000 & $-0.2$ & 84  & 33 & 0.393 / 0.524 & \textbf{0.449} \\
+XGBoost (+temporal)             & 0.286 & 0.148 & $-0.1$ & 116 & 39 & 0.336 / 0.619 & 0.436 \\
+Random Forest (+temporal)       & 0.267 & 0.235 & $-0.3$ & 98  & 35 & 0.357 / 0.556 & 0.435 \\
+XGBoost (+temporal, weighted)   & 0.276 & 0.315 & $-0.3$ & 113 & 36 & 0.319 / 0.571 & 0.409 \\
+GRU (sequence)                  & 0.248 & \textbf{0.342} & $-0.3$ & 88  & 27 & 0.307 / 0.429 & 0.358 \\
+Ridge, period $t$ only (base.)  & 0.247 & 0.193 & $-0.3$ & 45  & 17 & 0.378 / 0.270 & 0.315 \\
+Ridge (+temporal)               & 0.173 & 0.073 & $0.0$  & 129 & 30 & 0.233 / 0.476 & 0.312 \\
+\bottomrule
+\end{tabular}}
+\caption{Leak-free walk-forward backtest over target periods $6$--$12$ (1,715 pairs, 63 distress events). Thresholds are fixed here before touching the test set.}
+\label{tab:bt}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.84\linewidth]{figures/week3_threshold.png}
+    \caption{Precision, recall, and F1 across alert thresholds on the walk-forward backtest for Persistence. Moving the trigger from $-0.50$ to $-0.20$ unlocks practical early-warning recall.}
+    \label{fig:thresh}
+\end{figure}
+
+\subsection{Final Hold-Out Test Set Evaluation (Periods 13--14)}
+Re-tuning and refitting strictly on Train+Validation (periods $2$--$12$) and evaluating once on periods $13$--$14$ (526 pairs, 19 distressed) yields Table~\ref{tab:test}. Persistence achieves the lowest average MAE ($0.739$) and highest PR-AUC ($0.384$), while Random Forest (+temporal) achieves the lowest RMSE ($1.538$, or $1.527$ on the Week~4 refit) and highest early-warning F1 ($0.364$, catching 8/19 distressed firms at threshold $-0.30$; $0.381$ with 23 alerts under the Week~4 \texttt{scikit-learn 1.9.1} refit). Ridge ($t$-only) degrades sharply on test ($\text{MAE}=0.895$, $\text{PR-AUC}=0.155$).
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Model (Calibrated Thresh.)} & \textbf{MAE} & \textbf{RMSE} & \textbf{MAE dist.} & \textbf{PR-AUC} & \textbf{Alerts} & \textbf{Caught / 19} & \textbf{F1} \\
+\midrule
+Persistence ($-0.2$)          & \textbf{0.739} & 1.588 & 1.818 & \textbf{0.384} & 23 & 7 & 0.333 \\
+Ridge, $t$-only ($-0.3$)      & 0.895 & 1.596 & 2.131 & 0.155 & 19 & 5 & 0.263 \\
+Random Forest +temp ($-0.3$)$^\dagger$ & 0.767 & \textbf{1.538} & \textbf{1.817} & 0.233 & 25 & \textbf{8} & \textbf{0.364} \\
+\bottomrule
+\end{tabular}}
+\caption{Hold-out test set results (periods $13$--$14$, 526 pairs, 19 distressed). $^\dagger$In the Week~4 \texttt{scikit-learn 1.9.1} diagnostic refit (Cell~29), RF +temporal yields $\text{MAE}=0.766$, $\text{RMSE}=1.527$, $\text{PR-AUC}=0.372$, 23 alerts, 8/19 caught, and $\text{F1}=0.381$.}
+\label{tab:test}
+\end{table}
+
+\section{Diagnostic Analysis, Uncertainty, and Robustness (Week 4)}
+
+\paragraph{Error Concentration and Feature Dominance.}
+Test errors are highly asymmetric: distressed transitions have $2.5\times$ higher MAE than healthy transitions ($1.817$ vs.\ $0.728$ for RF). Just the 10 worst pairs ($1.9\%$ of the test set) generate \textbf{18.5\% of total MAE}, driven by sudden jumps invisible in prior periods (e.g., Company~142 jumping from $2.51$ to $20.18$, and Company~118 crashing from $-0.15$ to $-8.63$). Validation permutation importance (10 repeats) explains why Persistence is so difficult to beat: shuffling \texttt{Financial Distress(t)} increases validation MAE by $0.9465$, whereas the combined importance of all 84 temporal features sums to only $0.0146$ ($\approx 1.5\%$ of total signal; top temporal contributors: \texttt{x65\_change} $0.0055$, \texttt{x68\_change} $0.0021$, \texttt{score\_change} $0.0019$).
+
+\paragraph{Macroeconomic Drift Ablation (\texttt{x68}, \texttt{x75}, \texttt{x76}).}
+Diagnostic Cell~27 revealed that three shared period-level predictors---\texttt{x68}, \texttt{x75}, and \texttt{x76}---have $>90\%$ of their test values outside the Train+Validation range. Linear Ridge extrapolates these drifted levels linearly, inflating its mean test prediction to $1.549$ against a real test mean of $1.102$. Removing their raw levels while keeping their causal deltas (\texttt{*\_change}) reduces Ridge test MAE from $0.895$ to $0.853$, RMSE from $1.596$ to $1.570$, and mean prediction bias from $1.549$ to $1.461$. Random Forest is completely unchanged ($\text{MAE}=0.766$, $\text{F1}=0.381$, mean $1.445$) because axis-aligned tree splits saturate at training boundaries and cannot extrapolate.
+
+\paragraph{Bootstrap Uncertainty Quantification.}
+With only 19 distressed events in the test set, point estimates carry substantial sampling uncertainty. Using $B = 2{,}000$ bootstrap resamples (Figure~\ref{fig:week4}, right), 95\% confidence intervals overlap broadly:
+\begin{itemize}
+    \item \textbf{Persistence ($-0.2$):} $\text{MAE}=0.739\,[0.617, 0.861]$, $\text{PR-AUC}=0.384\,[0.181, 0.594]$, $\text{F1}=0.333\,[0.133, 0.509]$.
+    \item \textbf{RF +temporal ($-0.3$):} $\text{MAE}=0.766\,[0.663, 0.888]$, $\text{PR-AUC}=0.372\,[0.169, 0.593]$, $\text{F1}=0.381\,[0.167, 0.560]$.
+    \item \textbf{Paired difference (RF $-$ Persistence):} $\Delta\text{MAE} = +0.028\,[-0.018, +0.067]$ and $\Delta\text{F1} = +0.046\,[-0.025, +0.142]$. Both intervals span zero, establishing honestly that RF and Persistence are \textbf{statistically tied} at 95\% confidence on this sample size.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\linewidth]{figures/week4_drift_and_ci.png}
+    \caption{Left: Test mean prediction bias before and after removing drifting raw macro levels (\texttt{x68}, \texttt{x75}, \texttt{x76}). Right: Test F1 scores with 95\% bootstrap confidence intervals ($B=2{,}000$, $n=526$, 19 distressed).}
+    \label{fig:week4}
+\end{figure}
+
+\paragraph{Unseen-Company Generalization and Expanded Ridge Grid.}
+To verify that temporal models do not merely memorize company-specific trajectories, we combined a 70/30 company-disjoint split with the strict chronological split (Cell~31). On the 144 test pairs from \textit{never-before-seen firms} (7 distressed), RF +temporal achieves $\text{MAE}=0.914$, $\text{RMSE}=1.868$ (beating Persistence's $1.967$), $\text{PR-AUC}=0.924$, and $\text{F1}=0.444$ (matching Persistence), confirming cross-firm generalization. Finally, expanding the Ridge (+temporal) regularization grid to $\alpha \in [0.1, 10^6]$ (Cell~32) confirmed that $\alpha=1000$ is a true interior optimum ($\text{CV MAE}=0.6780$, worsening to $0.7920$ at $10^4$ and $0.9991$ at $10^6$).
+
+\section{AI Governance, Verification, and Honest Failure Modes}
+Following the course AI governance policy~\cite{ruta2025}, generative AI tools were used strictly as constrained engineering accelerators, never as autonomous analysts. Six high-stakes constrained interactions are documented in \texttt{ai\_governance/PROMPT\_LOG.md}, and \textbf{9 substantive flaws caught in AI-assisted drafts} are logged with root-cause analyses and verified fixes in \texttt{ai\_governance/AI\_AUDIT.md}---including row-level random splits (temporal leakage), ungrouped target shifting across company boundaries, treating \texttt{x80} as continuous, unclipped heavy-tail linear blow-ups, an unjustified \texttt{VotingRegressor} ensemble, target-correlated feature selection inside training, and reusing globally tuned hyperparameters inside the walk-forward backtest.
+
+To prove leakage absence empirically rather than by assertion, we ran two \textbf{future-perturbation tests} on isolated data copies: replacing periods 13--14 with random noise left all validation and backtest predictions identical (max numerical difference $3.6 \times 10^{-15}$), and replacing periods $\ge 10$ left backtest predictions for periods $6$--$10$ untouched while control predictions changed as expected.
+
+\paragraph{Honest Limitations and Failure Modes.}
+\begin{itemize}
+    \item \textbf{Small distress sample size:} Only 19 test distress events produce wide confidence intervals ($\pm 0.20$ on F1), preventing statistically significant separation between RF and Persistence.
+    \item \textbf{Abrupt idiosyncratic shocks:} Sudden single-period collapses (e.g., Company~118: $-0.15 \to -8.63$) are not preceded by gradual ratio drift and remain fundamentally unforecastable from lagged panel features alone.
+    \item \textbf{Anonymized features and un-tuned class weights:} Anonymization prevents constructing domain-specific accounting ratios (e.g., Altman Z-score components, interest coverage), and the $3\times$ XGBoost distress weight was fixed heuristically rather than tuned.
+\end{itemize}
+
+\section{Conclusion}
+This study built a fully reproducible, leak-free corporate distress forecasting and early-warning pipeline from raw panel data to out-of-time deployment diagnostics. While Random Forest with causal temporal features improves validation MAE, lowers extreme test errors (RMSE), resists macroeconomic covariate shift, and generalizes to unseen firms, the current health score $y_t$ dominates one-step-ahead predictability ($\approx 98.5\%$ of signal). For credit-risk practitioners, the single highest-impact operational intervention is not a deeper architecture, but \textbf{calibrating the alert threshold ($-0.20$/$-0.30$) on a strictly causal walk-forward backtest}, transforming an unusable $0.000$ F1 cut-off into a functional early-warning trigger.
+
+\begin{thebibliography}{9}
+\bibitem{cho2014gru}
+K.~Cho, B.~van Merri\"enboer, C.~Gulcehre, D.~Bahdanau, F.~Bougares, H.~Schwenk, and Y.~Bengio.
+\textit{Learning Phrase Representations using RNN Encoder--Decoder for Statistical Machine Translation}.
+EMNLP 2014, arXiv:1406.1078.
+
+\bibitem{chung2014gru}
+J.~Chung, C.~Gulcehre, K.~Cho, and Y.~Bengio.
+\textit{Empirical Evaluation of Gated Recurrent Neural Networks on Sequence Modeling}.
+NIPS 2014 Deep Learning Workshop, arXiv:1412.3555.
+
+\bibitem{chen2016xgboost}
+T.~Chen and C.~Guestrin.
+\textit{XGBoost: A Scalable Tree Boosting System}.
+KDD 2016, pp.\ 785--794.
+
+\bibitem{breiman2001rf}
+L.~Breiman.
+\textit{Random Forests}.
+Machine Learning, 45(1):5--32, 2001.
+
+\bibitem{ruta2025}
+F.~Ruta et al.
+\textit{ChatGPT for Univariate Statistics: Validation of AI-Assisted Data Analysis in Healthcare Research}.
+Journal of Medical Internet Research, PMC11845875, 2025.
+
+\bibitem{kaggle}
+S.~Ebrahimi.
+\textit{Financial Distress Prediction Dataset}.
+Kaggle (\texttt{shebrahimi/financial-distress}).
+\end{thebibliography}
+
+\end{document}

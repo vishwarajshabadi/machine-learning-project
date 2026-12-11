@@ -135,6 +135,6 @@ Every commitment made in the Week 2 deliverable ("Next steps") had to be audited
 
 In accordance with the course governance policy on full AI disclosure, generative AI tools were also used as engineering and drafting accelerators during Week 4 for:
 - Designing and executing the Week 4 diagnostic cells in `notebooks/ProjectML.ipynb` (Cells 29–32): macro-drift ablation (`x68, x75, x76`), 2,000-resample bootstrap 95% confidence intervals, company-disjoint + chronological robustness check, and the expanded Ridge `alpha` grid check.
-- Drafting and formatting the LaTeX Beamer presentation (`report/Presentation_ML_Project.tex`) and final scientific report scaffolding.
+- Drafting and formatting the LaTeX scientific report (`report/Report_CohenScali_Shabadi.tex`, compiled to `report/Report_CohenScali_Shabadi.pdf`) and performing the final cross-deliverable coherence audit.
 
-All Week 4 metrics, confidence intervals, citations (`Cho et al., 2014`, `Chung et al., 2014`), and data claims were independently audited and verified against `data/financial_distress.csv` and executed notebook outputs.
+All Week 4 metrics, confidence intervals, citations (`Cho et al., 2014`, `Chung et al., 2014`, `Chen & Guestrin, 2016`, `Breiman, 2001`, `Ruta et al., 2025`), and data claims were independently audited and verified against `data/financial_distress.csv` and executed notebook outputs.
